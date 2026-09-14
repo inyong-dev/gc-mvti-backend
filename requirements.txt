@@ -1,0 +1,27 @@
+# MVTI Flask Backend 의존성
+# 대상: Python 3.8+
+
+# ---- 웹 프레임워크 ----
+Flask==2.0.3
+Flask-Cors==3.0.10
+
+# ---- Firebase ----
+firebase-admin==5.3.0
+
+# ---- 데이터 처리 / ML ----
+numpy==1.22.4
+pandas==1.4.4
+scikit-learn==1.0.2
+
+# ---- 성능 측정 ----
+psutil==5.9.2
+
+# ---- 환경 변수 ----
+python-dotenv==0.21.0
+
+# ---- ML (Neural CF 비교용 - 선택) ----
+# TensorFlow는 의존성이 무거워 기본적으로 비활성. 필요 시 주석 해제.
+# tensorflow==2.9.1
+
+# ---- 테스트 ----
+pytest==7.1.3

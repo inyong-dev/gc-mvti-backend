@@ -1,0 +1,26 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# ---- 환경 변수 (실제 값은 커밋 금지) ----
+.env
+
+# ---- Firebase 서비스 계정 키 (보안 민감) ----
+firebase-service-account.json
+*.service-account.json
+
+# ---- 테스트/커버리지 ----
+.pytest_cache/
+.coverage
+htmlcov/
+
+# ---- Jupyter ----
+.ipynb_checkpoints/
+
+# ---- IDE ----
+.idea/
+.vscode/
