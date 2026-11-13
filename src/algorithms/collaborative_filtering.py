@@ -6,8 +6,8 @@
 핵심 기능:
 - User-based CF (Pearson 상관계수, 유사도 캐싱 + NumPy 벡터화)
 - MBTI 그룹 필터링 (동일 MBTI 사용자 우선, 그룹 부족 시 전체 확장)
-- Cold-start 처리 (평가 수가 임계값 미만이면 MBTI 인기 영화 폴백)
-- Fallback 전략 (유사 사용자/추천 후보 부족 시 MBTI 인기 영화로 보충)
+- Cold-start 처리 (평가 수가 임계값 미만이면 인기 영화 폴백)
+- Fallback 전략 (유사 사용자/추천 후보 부족 시 네이버 평점 인기 영화로 보충)
 - 단계별 실행 시간 측정 및 로깅
 
 데이터가 매우 희소하므로(사용자 30명, 평점 600건) 딕셔너리 기반 희소 표현을
@@ -67,6 +67,8 @@ class CollaborativeFiltering:
         self._user_mbti: Dict[str, str] = {}
         # 전체 평점의 평균 (예측 불가 시 기준선 폴백용)
         self._global_mean: float = 0.0
+        # movie_id -> 네이버 영화 평점(userRating) (Fallback 인기 영화 기준)
+        self._movie_ratings: Dict[str, float] = {}
         # (user_a, user_b) 정렬 키 -> Pearson 유사도 캐시
         self._similarity_cache: Dict[Tuple[str, str], float] = {}
 
@@ -74,12 +76,15 @@ class CollaborativeFiltering:
         self,
         ratings: Sequence[Rating],
         user_mbti: Optional[Dict[str, str]] = None,
+        movie_ratings: Optional[Dict[str, float]] = None,
     ) -> "CollaborativeFiltering":
         """평점 데이터를 적재하여 사용자-아이템 행렬을 구축한다.
 
         Args:
             ratings: 평점 레코드 시퀀스.
             user_mbti: user_id -> MBTI 매핑. 미제공 시 MBTI 필터링은 비활성화.
+            movie_ratings: movie_id -> 네이버 영화 평점(userRating) 매핑.
+                미제공 시 인기 영화 폴백 결과가 비어 있을 수 있다.
 
         Returns:
             self (메서드 체이닝 지원)
@@ -88,6 +93,7 @@ class CollaborativeFiltering:
         self._item_ratings.clear()
         self._user_means.clear()
         self._user_mbti = dict(user_mbti) if user_mbti else {}
+        self._movie_ratings = dict(movie_ratings) if movie_ratings else {}
         self._similarity_cache.clear()
 
         for r in ratings:
@@ -216,75 +222,43 @@ class CollaborativeFiltering:
 
     def popular_items(
         self,
-        top_n: int = 10,
-        mbti: Optional[str] = None,
+        top_n: int = 20,
         exclude: Optional[Set[str]] = None,
-        min_ratings: int = 1,
     ) -> List[Tuple[str, float]]:
-        """인기 영화 목록을 반환한다 (Cold-start/Fallback 전략용).
+        """네이버 영화 평점(userRating) 높은 순으로 인기 영화를 반환한다.
 
-        인기도 기준: 평점 개수 내림차순, 동률이면 평균 평점 내림차순.
+        프로젝트 자체 평가가 희소(약 600건 / 15만 영화)하므로 사용자 평점으로는
+        의미 있는 인기도를 계산할 수 없다. 따라서 외부 데이터인 네이버 영화 평점을
+        인기 영화(Cold-start/Fallback)의 기준으로 사용한다.
 
         Args:
             top_n: 반환 개수.
-            mbti: 특정 MBTI 그룹으로 한정하려는 경우 그 MBTI 문자열.
             exclude: 제외할 영화 ID 집합 (이미 평가한 영화 등).
-            min_ratings: 인기 집계에 포함할 최소 평점 수.
         """
         exclude = exclude or set()
-        counts: Dict[str, int] = {}
-        averages: Dict[str, float] = {}
-
-        for movie, user_ratings in self._item_ratings.items():
-            if movie in exclude:
-                continue
-
-            if mbti is not None:
-                # MBTI 그룹 내 사용자만 집계
-                user_ratings = {
-                    u: r
-                    for u, r in user_ratings.items()
-                    if self._user_mbti.get(u) == mbti
-                }
-            if len(user_ratings) < min_ratings:
-                continue
-
-            counts[movie] = len(user_ratings)
-            averages[movie] = sum(user_ratings.values()) / len(user_ratings)
-
         ranked = sorted(
-            counts.items(), key=lambda kv: (kv[1], averages[kv[0]]), reverse=True
+            (
+                (movie, rating)
+                for movie, rating in self._movie_ratings.items()
+                if movie not in exclude
+            ),
+            key=lambda pair: pair[1],
+            reverse=True,
         )
-        return [(movie, round(averages[movie], 4)) for movie, _ in ranked[:top_n]]
+        return [(movie, round(rating, 4)) for movie, rating in ranked[:top_n]]
 
     def _popular_fallback(
         self,
-        mbti: Optional[str],
         top_n: int,
-        use_mbti: bool,
         exclude: Optional[Set[str]] = None,
     ) -> Tuple[List[Tuple[str, float]], str]:
-        """인기 영화 폴백: MBTI 그룹 인기 영화 우선, 부족 시 전체 인기 영화 보충.
+        """네이버 영화 평점 기반 인기 영화 폴백.
 
         Returns:
-            (추천 리스트, 전략) — 전략은 ``"mbti_popular"`` 또는 ``"popular"``.
+            (추천 리스트, 전략) — 전략은 항상 ``"popular"``.
         """
-        exclude = exclude or set()
-        recs: List[Tuple[str, float]] = []
-        used_mbti = False
-
-        if use_mbti and mbti:
-            recs = self.popular_items(top_n, mbti=mbti, exclude=exclude)
-            used_mbti = bool(recs)
-
-        if len(recs) < top_n:
-            # MBTI 인기 영화로 부족한 만큼 전체 인기 영화로 보충
-            already = exclude | {movie for movie, _ in recs}
-            fill = self.popular_items(top_n - len(recs), exclude=already)
-            recs = recs + fill
-
-        strategy = "mbti_popular" if used_mbti else "popular"
-        return recs, strategy
+        recs = self.popular_items(top_n, exclude=exclude)
+        return recs, "popular"
 
     def _score_candidates(
         self,
@@ -341,7 +315,7 @@ class CollaborativeFiltering:
     def recommend_with_strategy(
         self,
         user_id: str,
-        top_n: int = 10,
+        top_n: int = 20,
         n_neighbors: int = 20,
         use_mbti: bool = True,
     ) -> Tuple[List[Tuple[str, float]], str]:
@@ -349,13 +323,12 @@ class CollaborativeFiltering:
 
         흐름: MBTI 조회 -> (Cold-start면 폴백) -> 이웃 탐색 -> 후보 수집 ->
         점수 계산(가중평균) -> 이미 평가한 영화 제외 -> 상위 N개 ->
-        (후보 부족 시) MBTI 인기 영화로 보충.
+        (후보 부족 시) 네이버 평점 인기 영화로 보충.
 
         전략 종류:
         - ``"mbti_cf"``: 동일 MBTI 그룹 이웃 기반 CF
         - ``"cf"``: 전체 사용자 이웃 기반 CF (MBTI 그룹 부족 시 확장)
-        - ``"mbti_popular"``: MBTI 그룹 인기 영화 폴백
-        - ``"popular"``: 전체 인기 영화 폴백
+        - ``"popular"``: 네이버 영화 평점 기반 인기 영화 폴백
         - ``"empty"``: 데이터 자체가 없음
         """
         overall_start = time.perf_counter()
@@ -380,9 +353,7 @@ class CollaborativeFiltering:
                 len(rated_by_user),
                 self.cold_start_threshold,
             )
-            recs, strategy = self._popular_fallback(
-                mbti, top_n, use_mbti, exclude=rated_by_user
-            )
+            recs, strategy = self._popular_fallback(top_n, exclude=rated_by_user)
             self._log_done(overall_start, strategy, len(recs))
             return recs, strategy
 
@@ -400,9 +371,7 @@ class CollaborativeFiltering:
         # 유사 사용자 없음 -> 인기 영화 폴백
         if not neighbors:
             logger.info("유사 사용자 없음: user=%s -> 인기 영화 폴백", user_id)
-            recs, strategy = self._popular_fallback(
-                mbti, top_n, use_mbti, exclude=rated_by_user
-            )
+            recs, strategy = self._popular_fallback(top_n, exclude=rated_by_user)
             self._log_done(overall_start, strategy, len(recs))
             return recs, strategy
 
@@ -416,9 +385,7 @@ class CollaborativeFiltering:
         # 추천 후보 없음 -> 인기 영화 폴백
         if not candidates:
             logger.info("추천 후보 없음: user=%s -> 인기 영화 폴백", user_id)
-            recs, strategy = self._popular_fallback(
-                mbti, top_n, use_mbti, exclude=rated_by_user
-            )
+            recs, strategy = self._popular_fallback(top_n, exclude=rated_by_user)
             self._log_done(overall_start, strategy, len(recs))
             return recs, strategy
 
@@ -434,7 +401,7 @@ class CollaborativeFiltering:
         predictions.sort(key=lambda pair: pair[1], reverse=True)
         recommendations = predictions[:top_n]
 
-        # 6) 추천 후보 부족 시 MBTI 인기 영화로 보충 (모든 사용자에게 결과 보장)
+        # 6) 추천 후보 부족 시 네이버 평점 인기 영화로 보충 (모든 사용자에게 결과 보장)
         if len(recommendations) < top_n:
             logger.info(
                 "추천 후보 부족: %d/%d -> 인기 영화로 보충",
@@ -443,7 +410,7 @@ class CollaborativeFiltering:
             )
             already = set(rated_by_user) | {movie for movie, _ in recommendations}
             fill, _ = self._popular_fallback(
-                mbti, top_n - len(recommendations), use_mbti, exclude=already
+                top_n - len(recommendations), exclude=already
             )
             recommendations = recommendations + fill
 
@@ -453,7 +420,7 @@ class CollaborativeFiltering:
     def recommend(
         self,
         user_id: str,
-        top_n: int = 10,
+        top_n: int = 20,
         n_neighbors: int = 20,
         use_mbti: bool = True,
     ) -> List[Tuple[str, float]]:

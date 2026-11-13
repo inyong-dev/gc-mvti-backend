@@ -81,21 +81,24 @@ def test_recommend_excludes_rated_and_sorts(model: CollaborativeFiltering) -> No
 
 # ---- Cold-start / Fallback ---- #
 def test_cold_start_returns_popular() -> None:
+    movie_ratings = {"m1": 8.5, "m2": 9.0, "m3": 7.5, "m4": 9.5, "m5": 8.0}
     model = CollaborativeFiltering(
         min_common_items=2, cold_start_threshold=5
-    ).fit(_sample_ratings())
+    ).fit(_sample_ratings(), movie_ratings=movie_ratings)
     recs, strategy = model.recommend_with_strategy("Z", top_n=10)
     assert strategy == "popular"
-    assert recs  # 데이터가 있으면 인기 영화 폴백은 비어있지 않음
+    assert recs  # 네이버 평점 기반 인기 영화 폴백
 
 
-def test_cold_start_with_mbti_returns_mbti_popular() -> None:
+def test_cold_start_with_mbti_returns_popular() -> None:
+    # 인기 영화는 MBTI와 무관하게 네이버 영화 평점(userRating) 기준으로 제공된다
     user_mbti = {"A": "INTJ", "B": "INTJ", "C": "ENFP", "Z": "INTJ"}
+    movie_ratings = {"m1": 8.5, "m2": 9.0, "m3": 7.5, "m4": 9.5, "m5": 8.0}
     model = CollaborativeFiltering(
         min_common_items=2, cold_start_threshold=5
-    ).fit(_sample_ratings(), user_mbti=user_mbti)
+    ).fit(_sample_ratings(), user_mbti=user_mbti, movie_ratings=movie_ratings)
     recs, strategy = model.recommend_with_strategy("Z", top_n=10)
-    assert strategy == "mbti_popular"
+    assert strategy == "popular"
     assert recs
 
 
@@ -108,9 +111,10 @@ def test_cold_start_threshold() -> None:
         Rating("B", "m2", 3.0),
         Rating("B", "m3", 5.0),
     ]
+    movie_ratings = {"m1": 8.0, "m2": 9.0, "m3": 7.5}
     model = CollaborativeFiltering(
         min_common_items=2, cold_start_threshold=5
-    ).fit(ratings)
+    ).fit(ratings, movie_ratings=movie_ratings)
     recs, strategy = model.recommend_with_strategy("A", top_n=10)
     assert strategy == "popular"  # A는 2개만 평가 -> Cold-start
     assert recs
@@ -129,9 +133,10 @@ def test_fallback_to_popular_when_no_neighbors() -> None:
         Rating("B", "m1", 4.0),
         Rating("B", "m2", 3.0),
     ]
+    movie_ratings = {"m1": 8.0, "m2": 9.0, "m3": 7.5}
     model = CollaborativeFiltering(
         min_common_items=2, cold_start_threshold=5
-    ).fit(ratings)
+    ).fit(ratings, movie_ratings=movie_ratings)
     recs, strategy = model.recommend_with_strategy("D", top_n=10)
     assert strategy == "popular"
     # D가 이미 평가한 항목은 제외
@@ -139,7 +144,7 @@ def test_fallback_to_popular_when_no_neighbors() -> None:
 
 
 def test_fallback_supplements_results() -> None:
-    # CF가 top_n보다 적게 반환하면 인기 영화로 보충해 결과를 보장
+    # CF가 top_n보다 적게 반환하면 네이버 평점 인기 영화로 보충해 결과를 보장
     ratings = [
         Rating("A", "m1", 5.0), Rating("A", "m2", 4.0), Rating("A", "m3", 3.0),
         Rating("A", "m4", 2.0), Rating("A", "m5", 1.0),
@@ -148,9 +153,10 @@ def test_fallback_supplements_results() -> None:
         Rating("B", "m6", 5.0), Rating("B", "m7", 4.0),
         Rating("C", "m10", 5.0), Rating("C", "m11", 4.0), Rating("C", "m12", 3.0),
     ]
+    movie_ratings = {"m8": 9.0, "m9": 8.5, "m10": 8.0, "m11": 7.5, "m12": 7.0}
     model = CollaborativeFiltering(
         min_common_items=2, cold_start_threshold=5
-    ).fit(ratings)
+    ).fit(ratings, movie_ratings=movie_ratings)
     recs, strategy = model.recommend_with_strategy("A", top_n=5)
     assert len(recs) == 5
     assert strategy == "cf"
@@ -194,16 +200,15 @@ def test_mbti_filtering_restricts_neighbors() -> None:
 
 # ---- 인기 영화 ---- #
 def test_popular_items_ordering() -> None:
-    ratings = [
-        Rating("A", "m1", 5.0),
-        Rating("B", "m1", 4.0),
-        Rating("C", "m1", 3.0),  # m1: 3회 평가
-        Rating("A", "m2", 5.0),  # m2: 1회 평가
-    ]
-    model = CollaborativeFiltering(min_common_items=2).fit(ratings)
+    # 네이버 영화 평점(userRating)이 높은 순으로 정렬되어야 한다
+    movie_ratings = {"m1": 8.5, "m2": 9.2, "m3": 7.8}
+    model = CollaborativeFiltering(min_common_items=2).fit(
+        [], movie_ratings=movie_ratings
+    )
     popular = model.popular_items(top_n=5)
-    # 평점 개수가 많은 m1이 1위
-    assert popular[0][0] == "m1"
+    assert popular[0][0] == "m2"
+    assert popular[1][0] == "m1"
+    assert popular[2][0] == "m3"
 
 
 # ---- RMSE 평가 ---- #

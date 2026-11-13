@@ -57,9 +57,17 @@ class Config:
     # 협업 필터링 하이퍼파라미터
     cf_min_common_items: int
     cf_min_similarity: float
+    cf_n_neighbors: int
     recommend_top_n: int
     cf_use_mbti: bool
     cf_cold_start_threshold: int
+
+    # 인증 / Neural CF / 추천 이력
+    auth_required: bool
+    recommendations_collection: str
+    save_recommendation_history: bool
+    cf_use_neural: bool
+    neural_epochs: int
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -75,9 +83,17 @@ class Config:
             ratings_collection=os.getenv("FIRESTORE_RATINGS_COLLECTION", "ratings"),
             cf_min_common_items=_get_int("CF_MIN_COMMON_ITEMS", 2),
             cf_min_similarity=_get_float("CF_MIN_SIMILARITY", 0.0),
-            recommend_top_n=_get_int("RECOMMEND_TOP_N", 10),
+            cf_n_neighbors=_get_int("CF_N_NEIGHBORS", 20),
+            recommend_top_n=_get_int("RECOMMEND_TOP_N", 20),
             cf_use_mbti=os.getenv("CF_USE_MBTI", "1") == "1",
             cf_cold_start_threshold=_get_int("CF_COLD_START_THRESHOLD", 5),
+            auth_required=os.getenv("AUTH_REQUIRED", "0") == "1",
+            recommendations_collection=os.getenv(
+                "FIRESTORE_RECOMMENDATIONS_COLLECTION", "recommendations"
+            ),
+            save_recommendation_history=os.getenv("SAVE_RECOMMENDATION_HISTORY", "0") == "1",
+            cf_use_neural=os.getenv("CF_USE_NEURAL", "0") == "1",
+            neural_epochs=_get_int("NEURAL_EPOCHS", 20),
         )
 
 

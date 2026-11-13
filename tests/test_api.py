@@ -34,13 +34,25 @@ def _sample_ratings() -> List[dict]:
     ]
 
 
+def _sample_movies() -> List[dict]:
+    return [
+        {"id": "m1", "userRating": 8.5, "title": "영화1"},
+        {"id": "m2", "userRating": 9.2, "title": "영화2"},
+        {"id": "m3", "userRating": 7.8, "title": "영화3"},
+        {"id": "m4", "userRating": 9.5, "title": "영화4"},
+        {"id": "m5", "userRating": 8.0, "title": "영화5"},
+    ]
+
+
 def _mock_firebase(
     monkeypatch: pytest.MonkeyPatch,
     ratings: List[dict] = None,
     users: List[dict] = None,
+    movies: List[dict] = None,
 ) -> None:
     monkeypatch.setattr(firebase_client, "get_all_ratings", lambda: ratings or [])
     monkeypatch.setattr(firebase_client, "get_all_users", lambda: users or [])
+    monkeypatch.setattr(firebase_client, "get_all_movies", lambda: movies or [])
 
 
 def test_health(client: FlaskClient) -> None:
@@ -96,13 +108,13 @@ def test_recommend_empty_data(client: FlaskClient, monkeypatch: pytest.MonkeyPat
 
 
 def test_recommend_cold_start(client: FlaskClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    _mock_firebase(monkeypatch, ratings=_sample_ratings())
+    _mock_firebase(monkeypatch, ratings=_sample_ratings(), movies=_sample_movies())
     resp = client.get("/api/recommend?user_id=NEW_USER")
     data = resp.get_json()
 
     assert resp.status_code == 200
     assert data["strategy"] == "popular"
-    assert data["recommendations"]  # 인기 영화 폴백
+    assert data["recommendations"]  # 네이버 평점 기반 인기 영화 폴백
 
 
 def test_add_rating_missing_fields(client: FlaskClient) -> None:

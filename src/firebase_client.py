@@ -15,7 +15,7 @@ import json
 import logging
 import os
 import threading
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import firebase_admin
 from firebase_admin import auth, credentials, firestore
@@ -177,6 +177,52 @@ def get_all_users() -> List[Dict[str, Any]]:
         raise FirebaseError("사용자 정보를 불러오지 못했습니다.") from exc
 
 
+def get_all_movies() -> List[Dict[str, Any]]:
+    """전체 영화 문서를 조회한다 (네이버 영화 메타데이터, userRating 포함).
+
+    Fallback '인기 영화'의 기준이 되는 네이버 영화 평점(userRating)을 제공한다.
+    """
+    db = get_db()
+    try:
+        result: List[Dict[str, Any]] = []
+        for doc in db.collection(config.movies_collection).stream():
+            data = doc.to_dict()
+            data["id"] = doc.id
+            result.append(data)
+        logger.info("영화 전체 %d건 조회 완료", len(result))
+        return result
+    except Exception as exc:
+        logger.error("영화 전체 조회 실패: %s", exc)
+        raise FirebaseError("영화 데이터를 불러오지 못했습니다.") from exc
+
+
+def get_movie(movie_id: str) -> Optional[Dict[str, Any]]:
+    """특정 영화 문서를 조회한다 (없으면 None)."""
+    db = get_db()
+    try:
+        doc = db.collection(config.movies_collection).document(movie_id).get()
+    except Exception as exc:
+        logger.error("영화 %s 조회 실패: %s", movie_id, exc)
+        raise FirebaseError("영화 정보를 불러오지 못했습니다.") from exc
+
+    if not doc.exists:
+        logger.info("영화 %s 없음", movie_id)
+        return None
+
+    data = doc.to_dict()
+    data["id"] = movie_id
+    return data
+
+
+def search_movies(query: str = "", limit: int = 50) -> List[Dict[str, Any]]:
+    """영화 제목 부분일치 검색 (대소문자 무시)."""
+    movies = get_all_movies()
+    q = (query or "").strip().lower()
+    if not q:
+        return movies[:limit]
+    return [m for m in movies if q in str(m.get("title", "")).lower()][:limit]
+
+
 def get_users_by_ids(user_ids: Sequence[str]) -> List[Dict[str, Any]]:
     """여러 사용자 문서를 배치 조회한다.
 
@@ -221,3 +267,32 @@ def add_rating(user_id: str, movie_id: str, rating: float) -> None:
     except Exception as exc:
         logger.error("평점 등록 실패: %s", exc)
         raise FirebaseError("평점을 저장하지 못했습니다.") from exc
+
+
+def save_recommendation(
+    user_id: str,
+    strategy: str,
+    recommendations: List[Tuple[str, float]],
+    top_n: int,
+) -> None:
+    """추천 이력을 Firestore에 저장한다."""
+    db = get_db()
+    try:
+        db.collection(config.recommendations_collection).add(
+            {
+                "user_id": user_id,
+                "strategy": strategy,
+                "recommendations": [
+                    {"movie_id": movie_id, "score": score}
+                    for movie_id, score in recommendations
+                ],
+                "top_n": top_n,
+                "created_at": firestore.SERVER_TIMESTAMP,
+            }
+        )
+        logger.info(
+            "추천 이력 저장 완료: user=%s (%d건)", user_id, len(recommendations)
+        )
+    except Exception as exc:
+        logger.error("추천 이력 저장 실패: %s", exc)
+        raise FirebaseError("추천 이력을 저장하지 못했습니다.") from exc

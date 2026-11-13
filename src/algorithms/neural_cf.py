@@ -132,7 +132,7 @@ class NeuralCollaborativeFiltering:
         )
         return float(pred[0][0])
 
-    def recommend(self, user_id: str, top_n: int = 10) -> List[Tuple[str, float]]:
+    def recommend(self, user_id: str, top_n: int = 20) -> List[Tuple[str, float]]:
         """사용자가 평가하지 않은 영화 중 예측 평점 상위 ``top_n``개를 추천.
 
         참고: 후보를 전체 아이템으로 잡는 단순 구현으로, 아이템이 많을 때는
