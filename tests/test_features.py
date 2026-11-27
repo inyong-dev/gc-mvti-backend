@@ -145,3 +145,36 @@ def test_neural_cf_disabled_uses_pearson(monkeypatch, client) -> None:
     _mock_firebase(monkeypatch, _sample_ratings())
     resp = client.get("/api/recommend?user_id=A")
     assert resp.get_json()["strategy"] in {"cf", "mbti_cf"}
+
+
+# --------------------------------------------------------------------------- #
+# 평점 조회 인가 (IDOR 방지)
+# --------------------------------------------------------------------------- #
+def test_get_ratings_rejects_other_user_with_token(monkeypatch, client) -> None:
+    monkeypatch.setattr(firebase_client, "verify_id_token", lambda token: {"uid": "A"})
+    monkeypatch.setattr(firebase_client, "get_user_ratings", lambda user_id: [])
+    resp = client.get("/api/ratings/B", headers={"Authorization": "Bearer good"})
+    assert resp.status_code == 403
+
+
+def test_get_ratings_allows_own_ratings_with_token(monkeypatch, client) -> None:
+    monkeypatch.setattr(firebase_client, "verify_id_token", lambda token: {"uid": "A"})
+    monkeypatch.setattr(
+        firebase_client,
+        "get_user_ratings",
+        lambda user_id: [{"movie_id": "m1", "rating": 5.0}],
+    )
+    resp = client.get("/api/ratings/A", headers={"Authorization": "Bearer good"})
+    assert resp.status_code == 200
+    assert resp.get_json()["user_id"] == "A"
+
+
+def test_get_ratings_without_token_remains_public(monkeypatch, client) -> None:
+    monkeypatch.setattr(config, "auth_required", False)
+    monkeypatch.setattr(
+        firebase_client,
+        "get_user_ratings",
+        lambda user_id: [{"movie_id": "m1", "rating": 5.0}],
+    )
+    resp = client.get("/api/ratings/B")
+    assert resp.status_code == 200

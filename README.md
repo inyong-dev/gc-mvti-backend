@@ -1,350 +1,304 @@
-# 🎬 MVTI — MBTI 기반 영화 추천 시스템
+# 🎬 MVTI
 
-> 희소한 영화 평가 데이터에서 **MBTI 기반 이웃 필터링**과 **Pearson 협업 필터링(CF)**, **인기 기반 Fallback**을 결합한 개인화 영화 추천 시스템입니다.
+**MBTI 성향과 사용자 평점 데이터를 결합한 영화 추천 백엔드**
 
-## 1. Project Overview
+> 2021.09.01 – 2021.11.09 | 가천대학교 컴퓨터공학과 종합프로젝트 | 3인 팀
 
-사용자의 MBTI와 영화 평점을 활용해 Top-10 영화를 추천하는 백엔드(Flask + Firestore)와 추천 알고리즘(Pearson CF + MBTI 필터링 + Fallback)을 구현했습니다. KMRD(한국 영화 평점) 기반 오프라인 평가에서 인기 베이스라인·협업 필터링·MBTI 이웃 탐색 전략(A/B/C/D)을 10개 시드로 비교하고, 추천 무결성(중복·재추천·개수)을 검증했습니다.
+**`Role`** 팀장 · 백엔드 · 추천 알고리즘 · DB 설계 <br>
+**`Tech Stack`** `Python` `Flask` `Firebase Authentication` `Firestore` `pytest`
 
-### 근거 수준 표기
+평점 이력이 부족한 사용자에게도 추천 후보 문제를 대응하기 위해, <br>
+**[MBTI 기반 이웃 탐색] → [Pearson 협업 필터링] → [인기순 Fallback]** 순서로 동작하는 추천 API 구현. <br>
 
-| 표기 | 의미 |
+---
+
+## 한눈에 보기
+
+| 항목 | 내용 |
 |---|---|
-| ✅ Measured | 저장소 코드/결과 파일로 재현된 실험 결과 |
-| 📄 Reported | 오프라인 실험으로 산출한 결과이나, 재현 스크립트·결과 파일이 이 저장소에 없음 |
-| 🧮 Estimated | 가정에 기반한 이론적 계산 (실측 아님) |
-| 🔲 Not Measured | 측정하지 않음 |
-| 💡 Hypothesis | 해석·가설, 검증되지 않음 |
+| 담당 역할 | 추천 알고리즘 구현, Firestore 스키마 설계, REST API 개발, Firebase 인증 연동, 평가 스크립트 작성 |
+| 팀 구성 | 3인 팀 (팀장 / 백엔드·추천 알고리즘 담당) |
+| 평가 데이터 | KMRD 기반 사용자 30명, 평점 3,880건 |
+| 주요 결과 | Precision@10: MVTI 1.50% / 인기순 1.33% / Global CF 0.70% |
+| 평가 한계 | 사용자 30명 규모, Cold Start 구간 성능 미측정, 인기순 대비 통계적 우위 미입증 |
 
-### Key Findings
+## 주요 화면
 
-| 발견 | 근거 수준 | 상세 |
+| 로그인 화면 | 회원 가입 화면 | MVTI 설정 화면 | 메인 화면 | 영화 검색 화면 | 평점 화면 |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| <img width="824" height="1200" alt="Image" src="https://github.com/user-attachments/assets/77c69819-f096-4f3e-be25-16002ff56061" /> | <img width="824" height="1200" alt="Image" src="https://github.com/user-attachments/assets/88cc8e8c-a9ba-41a8-acd8-658c030c80f9" /> | <img width="600" height="1000" alt="Image" src="https://github.com/user-attachments/assets/a82fc29c-55ad-44c1-bbb5-7cb3ef78c138" /> | <img width="896" height="1200" alt="Image" src="https://github.com/user-attachments/assets/665456ac-d0de-459c-a940-ca340c320569" /> | <img width="880" height="1187" alt="Image" src="https://github.com/user-attachments/assets/441c52e8-aef4-4677-a379-9333b4c1cac0" /> | <img width="894" height="1200" alt="Image" src="https://github.com/user-attachments/assets/d1600769-8ed2-44b5-b427-a496d1a96a80" /> |
+
+---
+
+## 🎯 1. 문제와 접근
+
+**문제:** 협업 필터링은 사용자 평점 데이터가 희소하거나 신규 사용자의 평점 이력이 부족한 경우, 유사 사용자 탐색과 추천 후보 생성에 어려움이 있음.
+
+- **이웃 탐색:** 동일 MBTI 사용자를 우선 탐색하고 Pearson 상관계수로 유사도 계산
+- **추천 생성:** 유사도 가중치를 반영한 협업 필터링
+- **Fallback:** 평점 5개 미만이거나 유효 이웃이 없으면 인기 영화 추천
+
+---
+
+## 🏗 2. 시스템 아키텍처
+
+<img width="700" alt="MVTI_System_Architecture_simple" src="https://github.com/user-attachments/assets/91a92912-3a65-4744-bb58-dd82345562ff" />
+
+| 구성 요소 | 선택 기술 | 선택 이유 |
 |---|---|---|
-| Bayesian 인기 추천이 세 지표 모두 가장 높음 — P@10 3.60% / R@10 2.60% / HitRate@10 30.67% (CF 2.57/2.35/22.00%, Hybrid 3.33/2.41/28.33%) | 📄 Reported | [§5 · 표 1](#5-offline-evaluation) |
-| MBTI 독립 효과 미확인 — 시드 단위 P@10·HitRate@10 유의(Holm), Recall@10·사용자 단위·무작위 그룹(D) 비유의 | 📄 Reported | [§5 · 표 2](#5-offline-evaluation) |
-| 추천 공백의 주원인은 후보 카탈로그 범위 한계 — 후보 커버리지 55.15%(영화 기준) | 📄 Reported | [§6 · Candidate Coverage](#6-analysis--troubleshooting) |
-| 서빙 구조는 확장성 개선 필요 — 요청마다 3개 컬렉션 전체 조회, 이론상 요청당 5,031,290 reads, 10만 요청 약 \$301,877 | 🧮 Estimated | [§7 · Serving](#7-serving--scalability) |
+| 백엔드 | Python Flask | 영화 추천 및 사용자·영화·평점 관리를 위한 REST API 개발 |
+| 인증 | Firebase Authentication | 사용자 인증 및 ID Token 발급, Flask 서버에서 토큰 검증 |
+| 데이터베이스 | Cloud Firestore | 사용자, 영화, 평점 데이터의 저장 및 조회 |
+| 외부 API | Naver Movie API | 영화 검색 및 영화 정보 조회 |
 
-### 프로젝트 이력 구분
+---
 
-| 구분 | 내용 | 검증 가능 여부 |
-|---|---|---|
-| **Original Project** | 2021년 가천대학교 컴퓨터공학과 종합프로젝트, Android(Kotlin) + Flask 앱 구현 | Flask 부분은 본 저장소에서 재구현됨 |
-| **Offline Reconstruction & Evaluation** | KMRD 기반 데이터 재구성, 추천 알고리즘 비교, 통계 분석 | 평가 산출물(표 1·표 2)은 본 저장소 코드로 재현 불가 |
+## 🔀 3. 추천 흐름
 
-> ⚠️ 본 결과는 오프라인 평가·이론적 추정이며, 온라인 A/B·대규모 부하 테스트 결과가 아닙니다.
+<img width="500" alt="MVTI_Recommendation_Flow" src="https://github.com/user-attachments/assets/774c5c8e-2432-4858-8063-0ce5ec8b2f4d" />
 
-## 2. Dataset
+1. **Cold Start 처리:** 평점이 5개(`MIN_RATINGS`) 미만이면 협업 필터링 대신 인기 영화를 추천합니다.
+2. **이웃 탐색:** 동일 MBTI 사용자를 대상으로 Pearson 상관계수를 계산하고, 상관계수가 0보다 큰 사용자를 이웃으로 선택합니다.
+3. **탐색 범위 확장:** 동일 MBTI 그룹에서 유효 이웃을 찾지 못하면 전체 사용자로 탐색 범위를 확장합니다. 전체 사용자에서도 유효 이웃이 없으면 인기 영화를 추천합니다.
+4. **추천 후보 생성:** 이웃 사용자의 평점을 유사도로 가중해 영화별 추천 점수를 계산합니다.
+5. **후보 보충 및 정렬:** CF 후보가 `top_n`보다 적으면 인기 영화로 부족한 후보를 보충하고, 기평가 영화와 중복 후보를 제거한 뒤 추천 점수 내림차순으로 정렬합니다.
 
-KMRD(한국 영화 평점) 기반, 2021-09-30 스냅샷, 평점 0 제외.
+---
 
-| 항목 | 전체 | 오프라인 평가 |
-|---|---:|---:|
-| 평점 레코드 | 4,899,257 | 3,880 |
-| 사용자 | 86,457 (ratings 기준) | 30 (MBTI 연결) |
-| 영화 | 45,978 | 2,350 |
+## 🛠 4. 문제 해결 기록
 
-<!-- VERIFY: 전체 데이터 규모(4,899,257 / 86,457 / 45,978)와 오프라인 평가 서브셋(3,880 / 30 / 2,350)은 본 저장소 코드·데이터 파일에서 확인되지 않음 -->
+| 번호 | 문제 | 대응 및 검증 | 한계 |
+|---|---|---|---|
+| 4-1 | 평점 이력이 부족한 사용자의 추천 후보 부족 | MBTI 그룹 인기 영화로 Fallback 적용 및 CF 후보 보충 | Cold Start 구간 추천 성능 미측정 |
+| 4-2 | 반복 분할과 사용자 단위 검정 결과의 차이 | 두 검정 결과를 비교하고 사용자 단위 대응표본 검정을 중심으로 해석 | 사용자 30명 규모로 일반화에 한계 |
 
-- 평가 데이터: 사용자당 평균 평점 129.33, 사용자별 최소 51, 사용자-영화 중복 0건
-- 오프라인 평가 희소도: $1 - \frac{3880}{30 \times 2350} \approx 94.50\%$. 전체 데이터 희소도는 별도 검증 필요.
-- Firestore `users` 컬렉션 문서 수(86,055)와 ratings 고유 사용자 수(86,457)가 다릅니다 — 아래 각주 참조.
+<details>
+<summary><b>4-1. 평점 이력이 부족한 사용자의 추천 후보 부족</b></summary>
 
-> **사용자 수 집계 기준 각주** — "사용자 86,457"은 평점(ratings) 레코드의 고유 사용자 수이고, "86,055"는 Firestore `users` 컬렉션 문서 수입니다. 두 값의 차이 원인은 확인 전까지 단정하지 않습니다. <!-- VERIFY: 사용자 수 불일치(86,457 vs 86,055) 원인 미확인 -->
+- **문제:** 평점 이력이 부족하면 협업 필터링에 필요한 유사 사용자와 추천 후보를 확보하기 어렵습니다.
+- **해결:**
+  - 평점 5개 미만: MBTI 그룹 인기 영화로 Fallback 처리
+  - CF 후보가 Top-N보다 적은 경우: 인기 영화로 부족한 후보 보충
+- **검증 및 한계:** 평점 4개와 5개인 사용자의 추천 경로가 각각 Fallback과 협업 필터링으로 분기되는지 테스트. 다만 평가 데이터의 모든 사용자는 Train 평점이 40개 이상이므로 Cold Start 구간의 추천 성능은 측정하지 못함.
 
-### Split
+</details>
 
-- 방식: 사용자별 80:20 분할
-- Train 3,091 / Test 789, Train·Test 중복 0건
-- 시드 10개: 42, 7, 21, 100, 202, 300, 500, 777, 1000, 2026
-- Relevant(적중 판정) = 평점 ≥ 8
-- Fallback 후보 카탈로그: 선정 30명의 평점을 제외한 독립 데이터로 구성
+<details>
+<summary><b>4-2. 검정 단위에 따른 통계적 해석 차이</b></summary>
 
-## 3. Architecture & Recommendation Pipeline
+- **문제:** MBTI 우선 탐색의 Precision@10(1.40%)이 Global CF(0.70%)보다 높았지만, 검정 단위에 따라 통계적 유의성 판단이 상이함.
+- **원인:** 10개 시드는 동일한 30명의 데이터를 반복 분할한 결과이므로, 시드별 결과를 서로 독립적인 표본으로 간주하기 어려움.
+- **대응:** 시드 단위와 사용자 단위 대응표본 검정 결과를 비교하고, 사용자 단위 결과를 기준으로 해석
+- **검증 및 한계:** 사용자 단위 검정에서 Precision@10의 p-value는 0.112로 통계적으로 유의한 차이를 나타나지 않음. 따라서 MBTI 우선 탐색이 Global CF보다 우수하다는 통계적 근거는 확인되지 않음. 평가 사용자가 30명으로 제한되어 더 많은 데이터로 검증 필요.
 
-### 구성요소
+</details>
 
-| 계층 | 구성요소 | 설명 |
-|---|---|---|
-| API | `app.py`, `src/routes/recommendation.py` | Flask REST API (`/api/recommend`, `/api/ratings`, `/api/movies`, `/health`) |
-| 추천 | `src/algorithms/collaborative_filtering.py` | Pearson CF (클래스 기반 · NumPy) |
-| 추천 | `src/algorithms/recommender.py` | 함수 기반 추천 엔진 (pandas) |
-| 추천 | `src/algorithms/neural_cf.py` | Neural CF (비교 실험용, TensorFlow 선택) |
-| DB/Auth | `src/firebase_client.py` | Firestore 조회/저장, Firebase Auth 토큰 검증 |
-| 유틸 | `src/utils/data_utils.py`, `src/utils/performance.py` | 분할/희소도/RMSE, 시간·메모리 측정 |
-| 설정 | `config.py`, `.env.example` | CF 하이퍼파라미터, 컬렉션명 등 |
+---
+## 📊 5. 오프라인 추천 성능 평가
 
-### 추천 파이프라인
+### 5-1. 평가 환경
 
-```mermaid
-flowchart TD
-    A[Client REST 요청] --> B["/api/recommend"]
-    B --> C{평가 수 < 5?}
-    C -- 예 --> F[인기 영화 Fallback]
-    C -- 아니오 --> D{동일 MBTI 이웃 탐색}
-    D -- 유효 이웃 있음 --> E[MBTI First CF]
-    D -- 없음 --> G[전체 사용자로 확장]
-    G --> E
-    E --> H{후보 영화 수집}
-    H -- 후보 없음 --> F
-    H -- 후보 있음 --> I[평균 중심화 점수 계산 + Top-N]
-    I --> J{Top-N 미달?}
-    J -- 예 --> F
-    J -- 아니오 --> K[추천 응답]
-```
-
-전략 식별자: `mbti_cf` / `cf` / `popular` / `empty`
-
-## 4. Recommendation Algorithm
-
-### 구현된 사양
-
-| 항목 | 값 | 근거 수준 |
-|---|---|---|
-| 최소 공통 평가 수 | 2 | ✅ Measured (`config.py`) — 스윕 실험 없음, 구현 당시 선택값 |
-| 이웃 조건 | 양의 상관계수($sim > 0$)만 사용 | ✅ Measured (`collaborative_filtering.py`) |
-| 예측식 | 사용자 평균 중심화 | ✅ Measured (코드 구현) |
-| 추천 길이 | Top-10 (오프라인 평가) | — |
-| Cold-start 임계값 | 5 | ✅ Measured (`config.py`) — 스윕 실험 없음, 구현 당시 선택값 |
-
-<!-- VERIFY: Bayesian 사전(prior)의 m 값은 본 저장소 코드·산출물에서 확인되지 않음 -->
-<!-- VERIFY: 'Top-10'은 오프라인 평가 프로토콜 값이며 서빙 기본값(config.py RECOMMEND_TOP_N=20)과 다름 -->
-
-### Pearson Collaborative Filtering
-
-- User-based CF, Pearson 상관계수 기반
-- 사용자 평균 중심화 예측: $\hat{r}_{u,m} = \bar{r}_u + \frac{\sum_v \text{sim}(u,v) \cdot (r_{v,m} - \bar{r}_v)}{\sum_v |\text{sim}(u,v)|}$
-- 이미 평가한 영화 제외, Top-10
-
-### MBTI 이웃 탐색 4전략 (A/B/C/D)
-
-| 전략 | 정의 |
+| 항목 | 설정 |
 |---|---|
-| A. Global Only | MBTI를 무시하고 전체 사용자에서 이웃 탐색 |
-| B. MBTI First | 동일 MBTI 우선, 유효 이웃이 없으면 전체로 확장 |
-| C. MBTI Only | 동일 MBTI 그룹에서만 이웃 탐색 |
-| D. Random Group | MBTI 그룹 크기 분포를 보존한 무작위 대조군 |
+| 평가 데이터 | KMRD 기반 사용자 30명 (평점 3,880건) |
+| 데이터 분할 | 사용자별 Train/Test = 80:20, 10개 시드 반복 |
+| 추천 개수 | Top-10 |
+| 관련 영화 기준 | Test 평점 8.0 이상 |
+| 평가 지표 | Precision@10, Recall@10, HitRate@10 |
 
-### Popularity Fallback
+### 5-2. 비교 실험 결과
 
-- Cold start(평가 5개 미만) · 유효 이웃 없음 · 후보 부족 시 인기 영화로 분기/보충
-- 인기 기준: Fallback 카탈로그의 평균 평점(또는 네이버 영화 평점) 내림차순
-- 5개 임계값은 기존 구현의 분기 조건이며, 스윕 실험 없이 선택된 값입니다.
+| 구분 | 추천 방식 | Precision@10 |
+|---|---|---:|
+| Baseline | 인기순 추천 | 1.33% |
+| Baseline | Global CF | 0.70% |
+| Ablation | MBTI 우선 탐색 | 1.40% |
+| **Proposed** | **MVTI 전체 파이프라인** | **1.50%** |
 
-## 5. Offline Evaluation
+### 5-3. 결과 해석
+- MBTI 우선 탐색은 Global CF보다 높은 Precision@10을 기록했으나, 사용자별 Precision@10 차이에 대한 대응표본 검정에서 통계적으로 유의한 차이는 확인되지 않음(검정 결과 p=0.112).
+- MVTI 전체 파이프라인도 인기순 추천 대비 높은 Precision@10을 기록했으나, 통계적 우위를 입증하지 못함.
 
-### 프로토콜
+---
 
-| 항목 | 값 |
-|---|---|
-| 데이터 | KMRD 오프라인 평가 서브셋 (3,880 평점 / 30 사용자 / 2,350 영화) |
-| Split | 사용자별 80:20 (Train 3,091 / Test 789) |
-| 시드 | 10개 (42, 7, 21, 100, 202, 300, 500, 777, 1000, 2026) |
-| 지표 | Precision@10, Recall@10, HitRate@10 |
-| Relevant | 평점 ≥ 8 |
-| 추천 길이 | Top-10 |
+## 🗄️ 6. Firestore 컬렉션 구조
 
-### 표 1: Popularity vs CF (후속 평균 중심화 엔진, 10-seed) — 📄 Reported
-
-<!-- VERIFY: 표 1(Bayesian/Hybrid/λ=2) 수치는 본 저장소 코드 및 제공된 평가 산출물 CSV에서 확인되지 않음 -->
-
-| 전략 | P@10 | R@10 | HitRate@10 |
-|---|---:|---:|---:|
-| Bayesian Popularity | 3.60% | 2.60% | 30.67% |
-| Hybrid (CF 25 : Bayesian 75) | 3.33% | 2.41% | 28.33% |
-| Mean-centered CF (λ=2) | 2.57% | 2.35% | 22.00% |
-
-- Bayesian이 세 지표 모두 가장 높은 평균으로 산출되었습니다. Hybrid 25:75는 순수 CF보다 높지만 Bayesian보다는 낮습니다. 25:75는 테스트한 가중치 중 Precision이 가장 높을 뿐, 검증된 비율은 아닙니다.
-
-> 표 1과 표 2는 엔진·조건이 달라 직접 비교하지 않습니다.
-
-### 표 2: MBTI Ablation A/B/C/D — 📄 Reported
-
-<!-- VERIFY: 표 2의 B/C/D 수치는 제공된 평가 산출물 CSV에서 미확인 (A는 multi_seed_min2_summary.csv에서 확인) -->
-
-| 전략 | P@10 | R@10 | HitRate@10 |
-|---|---:|---:|---:|
-| A. Global Only | 0.70% | 0.484% | 7.00% |
-| B. MBTI First | 1.40% | 0.997% | 11.67% |
-| C. MBTI Only | 1.13% | 0.831% | 9.00% |
-| D. Random Group | 0.894% | 0.574% | 8.30% |
-
-- B가 4전략 중 가장 높은 평균으로 산출되었습니다.
-- B vs A: 시드 단위 비교에서 P@10·HitRate@10은 Holm 보정 후 유의, Recall@10은 비유의. 사용자 단위 비교는 세 지표 모두 비유의.
-- B vs D: 평균은 B가 높으나 Holm 보정 후 p-value Precision .0687 / Recall .0932 / HitRate .0644, 시드 우세 횟수 7/10 / 7/10 / 8/10로 통계적 유의성은 확인되지 않았습니다. <!-- VERIFY: p-value·시드 우세 횟수는 제공된 평가 산출물 기준, 본 저장소에서 재현되지 않음 -->
-- 결론: "MBTI 정보가 무작위 그룹보다 성능을 독립적으로 향상시킨다"는 가설은 확인되지 않았습니다. (한계 상세: [Limitations](#8-limitations--next-steps))
-
-### Evaluation Integrity — 📄 Reported
-
-- 무결성 검증: 15개 항목 통과, 실패 0건 (중복 추천, Train 재추천, 추천 개수·순위, Ground Truth 대조, 추천 출처 CF/Fallback 검증) <!-- VERIFY: 무결성 검증 스크립트는 본 저장소에 없음 -->
-
-## 6. Analysis & Troubleshooting
-
-### Candidate Coverage — 📄 Reported
-
-- 전체 고유 관련 영화 388개 중 214개 포함 = **55.15%** (영화 기준)
-- 사용자-영화 관련 쌍 기준 58.24%
-- 해석: 추천 공백의 원인은 Fallback 실패가 아니라 카탈로그 범위 한계입니다. (한계 상세: [Limitations](#8-limitations--next-steps))
-
-### Hit Concentration / 반복 적중 — 📄 Reported
-
-- A(Global Only): 21 hit events / 18 unique user-movie pairs (반복 3건)
-- C(MBTI Only): 34 hit events / 17 unique pairs (반복 17건)
-- C 적중의 85.29%가 상위 3명 사용자에게 집중
-
-### 💡 Hypothesis — Why CF < Popularity (검증되지 않은 가설)
-
-- 평가 사용자 30명, 희소도 94.50%, 사용자당 평균 평점 129.33, 최소 공통 평가 수 2, 후보 커버리지 55.15% 조건에서 공통 평가가 드문 사용자 간 유사도는 불안정해져 CF 후보가 제한될 가능성이 있습니다.
-- 이는 **검증되지 않은 가설**이며 원인 단정이 아닙니다. 검증 방법은 [Next Steps](#8-limitations--next-steps)를 참조합니다.
-
-### Troubleshooting
-
-| ID | 문제 | 발견 수치 | 조치 | 결과/해석 |
-|---|---|---|---|---|
-| TS-1 | 반복 적중이 성능을 과대평가할 수 있음 | C: 34 hit events vs 17 unique pairs, 상위 3명 85.29% | 반복 이벤트를 독립 사례로 해석하지 않음 | hit event 수와 unique pair 수를 함께 기록해 적중 집중을 확인 |
-| TS-2 | 30명×10시드 = 300 관측치를 독립 표본으로 볼 수 없음 | 동일 30명 반복 평가 | 사용자 단위/시드 단위 대응 비교 분리, Holm 보정 | 관측치 수를 표본 수로 해석하지 않고 대응 비교로 해석 |
-| TS-3 | 후보 카탈로그가 관련 영화를 다 포함하지 못함 | 214/388 = 55.15%, 쌍 기준 58.24% | Fallback 실패와 구분해 카탈로그 범위 한계로 기록 | 추천 공백 원인을 Fallback 실패가 아닌 카탈로그 범위로 해석 |
-| TS-4 | 사용자 수 집계 기준 불일치 | ratings 86,457 vs Firestore users 86,055 | 집계 기준 구분 표기, 원인 단정하지 않음 | ratings 고유 사용자 수와 users 문서 수는 집계 기준이 다름을 명시 <!-- VERIFY: 원인 미확인 --> |
-
-## 7. Serving & Scalability
-
-### Firestore 문서 규모
-
-| 컬렉션 | 문서 수 |
-|---|---:|
-| ratings | 4,899,257 |
-| users | 86,055 |
-| movies | 45,978 |
-| **합계** | **5,031,290** |
-
-> 🧮 Estimated — 위 문서 수는 Firestore 실데이터 기준 집계로, 본 저장소 코드·결과 파일로 재현되지 않습니다. 평가 데이터 기준 문서 합은 3,880 + 30 + 2,350 = 6,260.
-
-### 이론적 비용 시나리오 (실측 아님)
-
-- 가정: 매 요청마다 세 컬렉션 전체 조회 → 요청당 5,031,290 reads (이 가정은 코드로 확인됨: `firebase_client.get_all_*` → `.stream()` 전체 조회)
-- 100,000회 요청: 503,129,000,000 reads (약 5,031억)
-- 단가 \$0.06 / 100,000 reads 가정 시 → 약 **\$301,877**
-
-| 지표 | 상태 |
-|---|---|
-| 요청당 Read (실측) | 🔲 Not Measured — 위 요청당 5,031,290 reads는 이론적 추정 |
-| 응답시간(지연시간) | 🔲 Not Measured |
-| P95 / P99 | 🔲 Not Measured |
-| 처리량 | 🔲 Not Measured |
-
-> ⚠️ 위 비용 수치는 **이론적 추정**이며 실제 부하 테스트·실측 결과가 아닙니다.
-
-### 개선 방향 (미구현)
-
-구현되지 않은 개선 방향은 [Next Steps](#8-limitations--next-steps)에 통합했습니다. 적용 성과·측정값은 없습니다.
-
-## 8. Limitations & Next Steps
-
-### Limitations
-
-- 평가 사용자 30명 (일반화 한계)
-- Bayesian이 CF보다 평균적으로 높음 (희소 데이터에서 인기 베이스라인 강세)
-- MBTI 독립 효과 미확인 (사용자 단위·무작위 대조군 대비 비유의)
-- 후보 커버리지 55.15% (카탈로그 범위 한계)
-- 표 1·표 2·커버리지 수치는 본 저장소에서 재현되지 않음 (재현 스크립트·결과 파일 없음)
-- Train 평점이 충분해 Cold-start(<5) 분기는 오프라인 평가에서 검증되지 않음 <!-- VERIFY: Cold-start(<5) 분기의 오프라인 평가 검증 여부 미확인 -->
-- 온라인 A/B 테스트·대규모 부하 테스트 미수행
-- 무작위 분할(시간 순서 평가 미수행)
-
-### Next Steps
-
-1. 전체 사용자 평가 + 사용자 단위 신뢰구간
-2. Item-based CF·MF baseline 추가
-3. Leave-last-out 시간 기반 평가
-4. 커버리지 개선·인기 편향 분석
-5. Firestore 조회 범위 축소·배치 사전 계산 (유사 사용자 Top-K·인기 점수 사전 계산, 추천 후보·결과 캐싱, 비동기 추천 생성·갱신 포함)
-6. 요청당 Read·지연시간 실측
-
-## 9. My Role & Repository
-
-### 역할
-
-| 축 | 내용 |
-|---|---|
-| 팀장 | 기술 스택·아키텍처 선정, 일정 관리, 역할 분담 |
-| Backend | Flask REST API, Firebase 연동, 에러 처리 |
-| Database | Firestore 스키마 설계 (`users` / `movies` / `ratings`) |
-| 추천 알고리즘 | Pearson CF + MBTI 필터링 + Cold-start/Fallback 설계·구현 |
-
-- 프로젝트: 2021.09.01–2021.11.08, 가천대학교 컴퓨터공학과 종합 프로젝트, 3인 팀
-- 스택: Python Flask, Firebase Firestore, Firebase Authentication, Android(Kotlin)
-
-### 실행 방법
-
-```bash
-# mvti-backend 디렉터리 기준
-python -m venv .venv
-.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-copy .env.example .env           # macOS/Linux: cp .env.example .env
-python app.py                    # Flask 서버 기동 + /health (평가 표 재현 아님)
-```
-
-- `pytest -v` — 단위 테스트 실행 (모킹·합성 기반 검증용, 표 1·표 2 재현 아님) <!-- VERIFY: pytest 실행 결과 미확인 -->
-- `python experiments/run_experiments.py` — RMSE/희소도 실험 (데이터 미지정 시 합성 데이터, 실측 아님)
-- `python experiments/grid_search_k.py` — 이웃 수 K 그리드 서치 (데이터 미지정 시 합성 데이터, 실측 아님)
-- 표 1·표 2·커버리지 수치의 재현 스크립트·결과 파일은 이 저장소에 없음 (📄 Reported, [Limitations](#8-limitations--next-steps))
-
-### 디렉터리 구조
+<details>
+<summary>컬렉션 4개 (펼치기)</summary>
 
 ```text
-mvti-backend/
-├── app.py                        # Flask 앱 팩토리 + /health
-├── config.py                     # 환경 변수 설정
-├── conftest.py                   # pytest 경로 설정
-├── requirements.txt
-├── src/
-│   ├── firebase_client.py        # Firestore/Auth 연동
-│   ├── algorithms/
-│   │   ├── collaborative_filtering.py   # Pearson CF (클래스 기반)
-│   │   ├── recommender.py               # 함수 기반 추천 엔진
-│   │   └── neural_cf.py                 # Neural CF (선택)
-│   ├── routes/
-│   │   └── recommendation.py     # 추천/평점/영화 API
-│   └── utils/
-│       ├── data_utils.py         # 분할/희소도/RMSE
-│       └── performance.py        # 시간·메모리 측정
-├── tests/                        # 단위 테스트 (7개 파일, 66개)
-├── experiments/                  # RMSE/희소도 실험 스크립트
-└── notebooks/                    # 데이터 분석/성능 비교 노트북
+mvti (Firestore)
+│
+├── users/                          ← 사용자 정보
+│   └── {user_id}                   ← 문서 ID = Firebase Auth UID
+│       ├── mbti: string            (예: "INTJ")
+│       └── id: string              (조회 시 doc.id 매핑 — MBTI 필터링용)
+│
+├── movies/                         ← 영화 정보
+│   └── {movie_id}                  ← 문서 ID = 영화 ID
+│       ├── title: string           (영화 제목)
+│       ├── userRating: float       (네이버 영화 평점 — 인기 Fallback 기준)
+│       └── id: string              (조회 시 doc.id 매핑)
+│
+├── ratings/                        ← 사용자 영화 평점
+│   └── {auto_doc_id}               ← 문서 ID = 자동 생성 (.add())
+│       ├── user_id: string         → users/{user_id} 참조
+│       ├── movie_id: string        → movies/{movie_id} 참조
+│       ├── rating: float           (예: 4.5)
+│       └── created_at: timestamp   (SERVER_TIMESTAMP)
+│
+└── recommendations/                ← 추천 결과 로그 (선택)
+    └── {auto_doc_id}               ← 문서 ID = 자동 생성 (.add())
+        ├── user_id: string         → users/{user_id} 참조
+        ├── strategy: string        (mbti_cf / cf / popular / empty / neural_cf)
+        ├── recommendations: list   ([{"movie_id", "score"}, ...])
+        ├── top_n: int              (요청 추천 개수)
+        └── created_at: timestamp   (SERVER_TIMESTAMP)
 ```
 
-### 테스트
+</details>
 
-| 파일 | 테스트 수 | 대상 |
-|---|---:|---|
-| test_api.py | 9 | REST API (Firebase 모킹) |
-| test_cf.py | 14 | Pearson CF 알고리즘 |
-| test_features.py | 9 | 인증/검색/이력/Neural CF 게이트 |
-| test_firebase.py | 10 | Firebase 연동 (SDK 모킹) |
-| test_neural_cf.py | 2 | Neural CF (TF 미설치 시 skip) |
-| test_performance.py | 6 | 시간·메모리 측정 유틸 |
-| test_recommender.py | 16 | 함수 기반 추천 엔진 |
-| **합계** | **66** | — |
+---
 
-<!-- VERIFY: 위 테스트 수는 테스트 코드 함수 기준이며, pytest 실제 실행 결과는 미확인 -->
+## 🔌 6. API 명세
 
-### API
+<details>
+<summary>엔드포인트 7개 (펼치기)</summary>
 
-| Method | Endpoint | 설명 |
+**인증 방식**
+- Firebase ID Token을 `Authorization: Bearer <token>` 헤더로 전달
+- 기본값(`AUTH_REQUIRED=0`): 토큰이 있으면 검증하고, 없으면 인증 없이 요청 허용
+- 필수 설정(`AUTH_REQUIRED=1`): 유효한 토큰 필수
+- 토큰이 전달된 요청의 사용자 식별은 요청 본문의 `user_id`가 아닌 토큰의 Firebase UID(`g.uid`)를 기준으로 처리
+
+| Method | Path | 인증 | 설명 |
+|---|---|---|---|
+| GET | `/api/recommend` | 선택 | 추천 조회. `user_id`(필수), `top_n` 기본 값 20 |
+| POST | `/api/recommend` | 선택 | 요청 본문으로 추천 조회 (`user_id`, `top_n`) |
+| GET | `/api/movies` | 없음 | 영화 검색 및 목록 조회. `?q=제목` |
+| GET | `/api/movies/<movie_id>` | 없음 | 영화 상세 조회 |
+| GET | `/api/ratings/<user_id>` | 선택 | 사용자 평점 목록 조회. 토큰 UID와 경로의 `user_id`가 다르면 403 반환 |
+| POST | `/api/ratings` | 선택 | 사용자 평점 등록. 토큰이 있으면 `g.uid`를 사용자 ID로 적용 |
+| GET | `/health` | 없음 | 헬스 체크 |
+
+> ⚠️ **보안상 주의**
+> 기본값(`AUTH_REQUIRED=0`)에서는 토큰이 없는 요청도 허용하며, 요청에 포함된 `user_id`를 그대로 사용함. 따라서 비인증 상태에서는 다른 사용자의 평점 조회 및 추천 조회, 다른 사용자 명의의 평점 등록이 가능할 수 있음. 외부 공개 환경에서는 `.env`에 `AUTH_REQUIRED=1`을 설정해 인증을 필수화해야 함.
+
+</details>
+
+---
+
+
+## ▶️ 7. 실행 방법
+
+<details>
+<summary>펼치기</summary>
+
+**요구사항:** Python (`requirements.txt`의 고정 버전과 호환되는 버전), Firebase 서비스 계정 키 (미설정 시 추천·평점·영화 관련 API 사용 불가)
+
+```bash
+cd mvti-backend
+python -m venv .venv
+.venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+copy .env.example .env            # macOS/Linux: cp .env.example .env
+```
+
+`.env`에 Firebase 자격 증명을 둘 중 하나로 설정합니다. 키 파일은 저장소에 커밋하지 마세요.
+
+```ini
+FIREBASE_SERVICE_ACCOUNT_KEY=./firebase-service-account.json   # 키 파일 경로
+# FIREBASE_CREDENTIALS_JSON={...}                              # 또는 인라인 JSON
+PORT=5000                                                      # 기본값
+```
+
+```bash
+python app.py                                          # http://localhost:5000
+curl http://localhost:5000/health                      # {"status":"ok"}
+curl "http://localhost:5000/api/recommend?user_id=<user_id>&top_n=10"
+pytest -v
+```
+
+| 환경변수 | 기본값 | 설명 |
 |---|---|---|
-| GET/POST | `/api/recommend` | 영화 추천 (user_id, top_n) |
-| GET | `/api/ratings/<user_id>` | 사용자 평점 조회 |
-| POST | `/api/ratings` | 평점 등록 |
-| GET | `/api/movies` | 영화 검색/목록 (`?q=제목`) |
-| GET | `/api/movies/<movie_id>` | 영화 상세 |
-| GET | `/health` | 헬스 체크 |
+| `AUTH_REQUIRED` | 0 | 1이면 Firebase 토큰 필수 |
+| `CF_USE_MBTI` | 1 | MBTI 우선 이웃 탐색 사용 |
+| `SAVE_RECOMMENDATION_HISTORY` | 0 | 추천 이력 저장 |
 
-### 설정 (환경 변수)
+**실험 스크립트** (`--data`나 Firebase 자격 증명이 없으면 합성 데이터로 실행되며, 이 경우 실측이 아닙니다)
 
-| 기능 | 활성화 | 기본값 |
+```bash
+python experiments/run_experiments.py --data ratings.json --top-k 20 --seed 42
+```
+
+</details>
+
+
+## ▶️ 8. 실행 방법
+
+<details>
+<summary>펼치기</summary>
+
+**요구사항:** Python (`requirements.txt`의 고정 버전과 호환되는 버전), Firebase 서비스 계정 키
+
+```bash
+# 프로젝트 폴더 이동 및 가상환경 생성
+cd mvti-backend
+python -m venv .venv
+
+# 가상환경 활성화 (Windows)
+.venv\Scripts\activate
+
+# macOS / Linux
+# source .venv/bin/activate
+
+# 패키지 설치 및 환경변수 파일 생성
+pip install -r requirements.txt
+copy .env.example .env
+```
+
+`.env`에 Firebase 자격 증명을 다음 두 가지 방식 중 하나로 설정합니다. 서비스 계정 키 파일은 저장소에 커밋하지 않습니다.
+
+```ini
+FIREBASE_SERVICE_ACCOUNT_KEY=./firebase-service-account.json
+# FIREBASE_CREDENTIALS_JSON={...}
+PORT=5000
+AUTH_REQUIRED=0
+CF_USE_MBTI=1
+SAVE_RECOMMENDATION_HISTORY=0
+```
+
+| 환경변수 | 기본값 | 설명 |
 |---|---|---|
-| 인증(ID 토큰 검증) | `AUTH_REQUIRED=1` | 0 (토큰 있으면 검증) |
-| Neural CF 경로 | `CF_USE_NEURAL=1` (TensorFlow 필요) | 0 |
-| 추천 이력 저장 | `SAVE_RECOMMENDATION_HISTORY=1` | 0 |
+| `AUTH_REQUIRED` | 0 | 1이면 Firebase ID Token 인증 필수 |
+| `CF_USE_MBTI` | 1 | MBTI 우선 이웃 탐색 사용 |
+| `SAVE_RECOMMENDATION_HISTORY` | 0 | 추천 이력 저장 |
 
+```bash
+# 서버 실행
+python app.py
+
+# 헬스 체크
+curl http://localhost:5000/health
+
+# 추천 조회
+curl "http://localhost:5000/api/recommend?user_id=<user_id>&top_n=10"
+
+# 테스트 실행
+pytest -v
+
+# 오프라인 추천 실험
+python experiments/run_experiments.py --data ratings.json --top-k 10 --seed 42
+```
+
+> ⚠️ 실험 스크립트는 `--data` 또는 Firebase 자격 증명이 없으면 합성 데이터로 실행될 수 있음. 합성 데이터 기반 결과는 실제 데이터 기반 실측 성능으로 해석할 수 없음.
+
+</details>
+
+---
+
+## 📝 8. 회고
+
+- **잘한 점:** MBTI가 추천 성능에 미치는 영향을 가설로 설정하고, 대조군과 비교 실험 및 통계 검정을 통해 검증함. 기대와 다른 결과도 그대로 기록하고 해석함.
+- **아쉬운 점:** 사용자 30명 규모로 평가해 결과를 일반화하는 데 한계가 있었음. 또한 검정 단위에 따라 통계적 해석이 달라질 수 있음을 경험하며, 데이터의 독립성과 적절한 분석 단위 설정의 중요성을 확인함.
+- **향후 개선:** 더 큰 규모의 MBTI 포함 데이터로 재검증하고, MBTI 기반 이웃 우선 탐색뿐 아니라 MBTI 유사도를 추천 점수에 가중치로 반영하는 방식도 비교 실험할 계획임.

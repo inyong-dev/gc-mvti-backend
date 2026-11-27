@@ -258,7 +258,13 @@ def get_movie_detail(movie_id: str) -> Tuple[Any, int]:
 @recommendation_bp.get("/ratings/<user_id>")
 @require_auth
 def get_ratings(user_id: str) -> Tuple[Any, int]:
-    """특정 사용자의 평점 목록 조회 API."""
+    """특정 사용자의 평점 목록 조회 API.
+
+    인증 시(``g.uid`` 존재) 본인 평점만 조회할 수 있다. 타 사용자 평점 요청은 403.
+    """
+    if g.uid and g.uid != user_id:
+        return jsonify(error="본인의 평점만 조회할 수 있습니다."), 403
+
     try:
         ratings = firebase_client.get_user_ratings(user_id)
     except firebase_client.FirebaseError as exc:
